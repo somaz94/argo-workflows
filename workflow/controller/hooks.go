@@ -15,6 +15,7 @@ import (
 
 func (woc *wfOperationCtx) executeWfLifeCycleHook(ctx context.Context, tmplCtx *templateresolution.TemplateContext) (bool, error) {
 	var hookNodes []*wfv1.NodeStatus
+	heldBack := false
 	entryNode, _ := woc.wf.GetNodeByName(woc.wf.Name)
 	for hookName, hook := range woc.execWf.Spec.Hooks {
 		// the exit hook runs as the workflow's onExit node, once the entry node has finished (operate)
@@ -40,11 +41,16 @@ func (woc *wfOperationCtx) executeWfLifeCycleHook(ctx context.Context, tmplCtx *
 		if execute || hookedNode != nil {
 			woc.log.WithField("lifeCycleHook", hookName).WithField("node", hookNodeName).Info(ctx, "Running workflow level hooks")
 			hookNode, err := woc.reconcileTemplate(ctx, hookNodeName, toTemplateReferenceHolder(&hook), tmplCtx, hook.Arguments,
-				&executeTemplateOpts{nodeFlag: &wfv1.NodeFlag{Hooked: true}},
+				&executeTemplateOpts{nodeFlag: &wfv1.NodeFlag{Hooked: true}, pendingWhenHeldBack: true},
 			)
 			// Linked whenever it exists, errored or not, as reconcileHookNode links.
 			if woc.wf.Status.Nodes.Has(woc.wf.ResolveNodeID(hookNodeName)) {
 				woc.addChildNode(ctx, woc.wf.Name, hookNodeName)
+			}
+			if isThrottleErr(err) {
+				woc.log.WithError(err).WithField("node", hookNodeName).Debug(ctx, "workflow hook held back; will retry")
+				heldBack = true
+				continue
 			}
 			if err != nil {
 				return true, err
@@ -52,6 +58,9 @@ func (woc *wfOperationCtx) executeWfLifeCycleHook(ctx context.Context, tmplCtx *
 			hookNodes = append(hookNodes, hookNode)
 			woc.reconcileTaskSetFor(ctx, hookNode)
 		}
+	}
+	if heldBack {
+		return false, nil
 	}
 	for _, hookNode := range hookNodes {
 		if !hookNode.Fulfilled() {

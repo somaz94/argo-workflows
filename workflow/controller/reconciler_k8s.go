@@ -30,7 +30,9 @@ func NewK8sTaskReconciler(woc *wfOperationCtx, tmplCtx *templateresolution.Templ
 //   - nil: every desired task either materialized a node or was a no-op
 //     (e.g. Skipped re-entry where the node already exists).
 //   - ErrParallelismReached / ErrResourceRateLimitReached / ErrDeadlineExceeded:
-//     returned at once, nothing recorded; the caller decides whether to keep
+//     returned at once; nothing is recorded unless the task sets
+//     PendingWhenHeldBack, which leaves a Pending node so the task still runs
+//     once it is no longer held back. The caller decides whether to keep
 //     dispatching.
 //   - any other error is the task's own outcome: recordTaskError records it as
 //     an Error on the task's node (created and linked if the dispatch left
@@ -61,10 +63,11 @@ func (r *K8sTaskReconciler) Reconcile(ctx context.Context, desired []DesiredTask
 			tmplCtx = dt.TmplCtx
 		}
 		_, err := r.woc.executeProcessedTemplate(ctx, dt.TaskName, dt.TemplateRef, tmplCtx, dt.Template, &executeTemplateOpts{
-			boundaryID:     dt.BoundaryID,
-			onExitTemplate: dt.IsOnExit,
-			nodeFlag:       dt.NodeFlag,
-			templateScope:  dt.TemplateScope,
+			boundaryID:          dt.BoundaryID,
+			onExitTemplate:      dt.IsOnExit,
+			nodeFlag:            dt.NodeFlag,
+			templateScope:       dt.TemplateScope,
+			pendingWhenHeldBack: dt.PendingWhenHeldBack,
 		})
 		// Link a node this call created, once it exists, and only then:
 		// creation can be deferred (parallelism) and an edge to a node never

@@ -2313,6 +2313,9 @@ type executeTemplateOpts struct {
 	// When set, this represents the parent scope (where the template reference was made from),
 	// while tmplCtx may be the resolved context (for child template resolution).
 	templateScope string
+	// pendingWhenHeldBack records a Pending node for a template held back by
+	// throttling, so it still runs later even if its trigger no longer holds.
+	pendingWhenHeldBack bool
 }
 
 // prepareTemplate prepares the template of node nodeName to be reconciled, for
@@ -2380,13 +2383,14 @@ func (woc *wfOperationCtx) reconcileTemplate(ctx context.Context, nodeName strin
 
 	reconciler := NewK8sTaskReconciler(woc, newTmplCtx, nodeName)
 	err = reconciler.Reconcile(ctx, []DesiredTask{{
-		TaskName:      nodeName,
-		TemplateScope: tmplCtx.GetTemplateScope(),
-		Template:      processedTmpl,
-		TemplateRef:   orgTmpl,
-		NodeFlag:      opts.nodeFlag,
-		BoundaryID:    opts.boundaryID,
-		IsOnExit:      opts.onExitTemplate,
+		TaskName:            nodeName,
+		TemplateScope:       tmplCtx.GetTemplateScope(),
+		Template:            processedTmpl,
+		TemplateRef:         orgTmpl,
+		NodeFlag:            opts.nodeFlag,
+		BoundaryID:          opts.boundaryID,
+		IsOnExit:            opts.onExitTemplate,
+		PendingWhenHeldBack: opts.pendingWhenHeldBack,
 	}})
 	if err != nil {
 		return nil, err
@@ -2445,16 +2449,22 @@ func (woc *wfOperationCtx) executeProcessedTemplate(ctx context.Context, nodeNam
 		return node, nil
 	}
 
-	if err = woc.checkConstraints(ctx, nodeName, node, processedTmpl, opts.boundaryID); err != nil {
-		return node, err
-	}
-
 	// Determine the template scope for node creation.
 	// When opts.templateScope is set, it represents the parent scope (where the template reference was made from).
 	// The tmplCtx may be the resolved context (for child template resolution within DAG/Steps).
 	nodeScope := tmplCtx.GetTemplateScope()
 	if opts.templateScope != "" {
 		nodeScope = opts.templateScope
+	}
+
+	if err = woc.checkConstraints(ctx, nodeName, node, processedTmpl, opts.boundaryID); err != nil {
+		if node == nil && opts.pendingWhenHeldBack && isThrottleErr(err) {
+			_, node = woc.initializeExecutableNode(ctx, nodeName, wfutil.GetNodeType(processedTmpl), nodeScope, processedTmpl, orgTmpl, opts.boundaryID, wfv1.NodePending, opts.nodeFlag, false, err.Error())
+			// The cache is checked once the node can run, not now.
+			node.MemoizationStatus = nil
+			woc.wf.Status.Nodes.Set(ctx, node.ID, *node)
+		}
+		return node, err
 	}
 
 	locked, node, err := woc.handleSynchronization(ctx, nodeName, node, processedTmpl, nodeScope, orgTmpl, opts.boundaryID, opts)
@@ -2467,7 +2477,13 @@ func (woc *wfOperationCtx) executeProcessedTemplate(ctx context.Context, nodeNam
 
 	{
 		var hit bool
-		hit, node, err = woc.handleMemoization(ctx, nodeName, node, processedTmpl, nodeScope, orgTmpl, opts.boundaryID, opts.nodeFlag, locked)
+		heldBack := opts.pendingWhenHeldBack && node != nil && node.Phase == wfv1.NodePending && isHeldBackMessage(node.Message)
+		if heldBack {
+			node.Message = ""
+			woc.wf.Status.Nodes.Set(ctx, node.ID, *node)
+			woc.updated = true
+		}
+		hit, node, err = woc.handleMemoization(ctx, nodeName, node, processedTmpl, nodeScope, orgTmpl, opts.boundaryID, opts.nodeFlag, locked || heldBack)
 		if hit {
 			return node, err
 		}

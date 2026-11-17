@@ -34,6 +34,10 @@ type DesiredTask struct {
 	// IsOnExit indicates if this is an exit handler task
 	IsOnExit bool
 
+	// PendingWhenHeldBack records a Pending node when the task is held back
+	// (see executeTemplateOpts.pendingWhenHeldBack)
+	PendingWhenHeldBack bool
+
 	// Skipped indicates if the task should be marked as skipped (e.g. 'when' clause evaluated to false)
 	Skipped bool
 

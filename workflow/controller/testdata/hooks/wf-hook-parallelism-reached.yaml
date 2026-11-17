@@ -1,0 +1,27 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Workflow
+metadata:
+  name: hook-parallelism
+  namespace: argo
+spec:
+  entrypoint: main
+  parallelism: 1
+  hooks:
+    running:
+      expression: workflow.status == "Running"
+      template: notify
+  templates:
+    - name: main
+      steps:
+        - - name: work
+            template: work
+    - name: work
+      container:
+        image: alpine:3.23
+        command: [sh, -c]
+        args: ["sleep 10"]
+    - name: notify
+      container:
+        image: alpine:3.23
+        command: [sh, -c]
+        args: ["echo notify"]

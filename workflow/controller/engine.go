@@ -441,6 +441,14 @@ func isThrottleErr(err error) bool {
 		stderrors.Is(err, ErrDeadlineExceeded)
 }
 
+// isHeldBackMessage reports whether msg is the message of a node recorded as
+// held back by a throttling error (executeTemplateOpts.pendingWhenHeldBack).
+func isHeldBackMessage(msg string) bool {
+	return msg == ErrParallelismReached.Error() ||
+		msg == ErrResourceRateLimitReached.Error() ||
+		msg == ErrDeadlineExceeded.Error()
+}
+
 // dispatchOutcome applies the per-task dispatch error policy and
 // reports whether to stop dispatching for the rest of the walk: only the
 // operate deadline does. A task held back by parallelism or a rate limit waits for a free
